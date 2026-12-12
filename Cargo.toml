@@ -1,0 +1,39 @@
+﻿[package]
+name = "view3d"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight, fast-loading 3D viewer for STL, 3MF, STEP and OBJ files"
+license = "MIT"
+
+[features]
+default = ["step"]
+# STEP support pulls in the truck CAD kernel; disable for a smaller binary.
+step = ["dep:truck-stepio", "dep:truck-meshalgo"]
+
+[dependencies]
+anyhow = "1"
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.30", features = ["bytemuck"] }
+pollster = "0.4"
+quick-xml = "0.37"
+rayon = "1"
+rfd = "0.15"
+wgpu = "24"
+winit = "0.30"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+truck-stepio = { version = "0.3", optional = true }
+truck-meshalgo = { version = "0.4", optional = true, default-features = false, features = ["tessellation"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Keep debug builds usable: optimize dependencies (parsers, tessellation) even in dev.
+[profile.dev.package."*"]
+opt-level = 2
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
