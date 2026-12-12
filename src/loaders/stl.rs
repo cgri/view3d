@@ -3,26 +3,31 @@ use rayon::prelude::*;
 
 use crate::mesh::Mesh;
 
-const HEADER: usize = 84;
-const RECORD: usize = 50;
+pub const HEADER: usize = 84;
+pub const RECORD: usize = 50;
 
 pub fn load(data: &[u8]) -> Result<Mesh> {
-    // An exact size match is the reliable test: some binary files start with "solid" too.
-    if data.len() >= HEADER {
-        let count = u32::from_le_bytes(data[80..84].try_into().unwrap()) as usize;
-        if count.checked_mul(RECORD).and_then(|n| n.checked_add(HEADER)) == Some(data.len()) {
-            return Ok(binary(&data[HEADER..], count));
-        }
+    if let Some(count) = binary_count(data) {
+        return Ok(binary(&data[HEADER..], count));
     }
     if is_ascii_stl(data) {
         return ascii(data);
     }
-    if data.len() >= HEADER + RECORD {
-        // Binary file with a wrong triangle count or trailing bytes: use what is there.
-        let count = (data.len() - HEADER) / RECORD;
-        return Ok(binary(&data[HEADER..], count));
-    }
     bail!("not a valid STL file")
+}
+
+/// Number of facets if `data` is a binary STL file.
+pub fn binary_count(data: &[u8]) -> Option<usize> {
+    if data.len() < HEADER {
+        return None;
+    }
+    // An exact size match is the reliable test: some binary files start with "solid" too.
+    let count = u32::from_le_bytes(data[80..84].try_into().unwrap()) as usize;
+    if count.checked_mul(RECORD).and_then(|n| n.checked_add(HEADER)) == Some(data.len()) {
+        return Some(count);
+    }
+    // Binary file with a wrong triangle count or trailing bytes: use what is there.
+    (data.len() >= HEADER + RECORD && !is_ascii_stl(data)).then(|| (data.len() - HEADER) / RECORD)
 }
 
 fn is_ascii_stl(data: &[u8]) -> bool {
@@ -37,17 +42,20 @@ fn binary(body: &[u8], count: usize) -> Mesh {
         .par_chunks_mut(3)
         .zip(body.par_chunks_exact(RECORD))
         .for_each(|(out, record)| {
-            // Skip the 12-byte facet normal: it is often wrong, and flat shading derives its own.
-            for (v, dst) in out.iter_mut().enumerate() {
-                let o = 12 + v * 12;
-                *dst = [read_f32(record, o), read_f32(record, o + 4), read_f32(record, o + 8)];
-            }
+            out.copy_from_slice(&read_corners(record));
         });
     Mesh {
         positions,
         normals: None,
         indices: None,
     }
+}
+
+/// Reads the corners of a facet record. The 12-byte normal in front is skipped: it is often
+/// wrong, and flat shading derives its own.
+#[inline]
+pub fn read_corners(record: &[u8]) -> [[f32; 3]; 3] {
+    [12, 24, 36].map(|o| [read_f32(record, o), read_f32(record, o + 4), read_f32(record, o + 8)])
 }
 
 #[inline]

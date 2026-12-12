@@ -1,6 +1,6 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use glam::{Mat4, Vec3};
+use glam::{DVec3, Mat4, Vec3};
 
 /// Data the shaders need for one frame; vectors are in model space.
 #[repr(C)]
@@ -22,6 +22,8 @@ pub struct Camera {
     pub radius: f32,
     /// Rotate the model so that its +Y axis points up.
     pub y_up: bool,
+    /// Transform of the mesh into (centred) file coordinates: the user's edit.
+    pub edit: Mat4,
     fov_y: f32,
 }
 
@@ -44,6 +46,7 @@ impl Camera {
             distance: 3.0,
             radius: 1.0,
             y_up: false,
+            edit: Mat4::IDENTITY,
             fov_y: 35f32.to_radians(),
         };
         camera.set_view(View::Iso, 1.0);
@@ -98,10 +101,24 @@ impl Camera {
 
     fn model_matrix(&self) -> Mat4 {
         if self.y_up {
-            Mat4::from_rotation_x(FRAC_PI_2)
+            Mat4::from_rotation_x(FRAC_PI_2) * self.edit
         } else {
-            Mat4::IDENTITY
+            self.edit
         }
+    }
+
+    /// Ray through a window position, in mesh coordinates. `x` and `y` range from -1 to 1,
+    /// with +y pointing up.
+    pub fn ray(&self, x: f32, y: f32, aspect: f32) -> (DVec3, DVec3) {
+        let (right, up) = self.screen_axes();
+        let tan = (self.fov_y * 0.5).tan();
+        let direction = -self.direction() + right * (x * tan * aspect) + up * (y * tan);
+        let eye = self.target + self.direction() * self.distance;
+        let inverse = self.model_matrix().as_dmat4().inverse();
+        (
+            inverse.transform_point3(eye.as_dvec3()),
+            inverse.transform_vector3(direction.as_dvec3()).normalize(),
+        )
     }
 
     pub fn uniforms(&self, aspect: f32) -> Uniforms {
@@ -121,8 +138,36 @@ impl Camera {
         Uniforms {
             mvp: (proj * view * model).to_cols_array_2d(),
             eye: inverse.transform_point3(eye).extend(1.0).into(),
-            light: inverse.transform_vector3(light).extend(0.0).into(),
-            up: inverse.transform_vector3(Vec3::Z).extend(0.0).into(),
+            light: inverse.transform_vector3(light).normalize().extend(0.0).into(),
+            up: inverse.transform_vector3(Vec3::Z).normalize().extend(0.0).into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{DMat4, DVec4};
+
+    #[test]
+    fn ray_passes_through_projected_point() {
+        let mut camera = Camera::new();
+        camera.radius = 40.0;
+        camera.y_up = true;
+        camera.edit = Mat4::from_scale_rotation_translation(
+            Vec3::splat(2.0),
+            glam::Quat::from_rotation_z(0.7),
+            Vec3::new(1.0, -2.0, 3.0),
+        );
+        camera.fit(1.6);
+        camera.orbit(50.0, -30.0);
+        camera.pan(12.0, 20.0, 800.0);
+
+        let point = DVec3::new(5.0, -3.0, 8.0);
+        let mvp = DMat4::from_cols_array(&Mat4::from_cols_array_2d(&camera.uniforms(1.6).mvp).to_cols_array().map(f64::from));
+        let clip: DVec4 = mvp * point.extend(1.0);
+        let (origin, direction) = camera.ray((clip.x / clip.w) as f32, (clip.y / clip.w) as f32, 1.6);
+        let off_axis = (point - origin).cross(direction).length();
+        assert!(off_axis < 1e-3 && (point - origin).dot(direction) > 0.0, "{off_axis}");
     }
 }

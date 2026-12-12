@@ -37,6 +37,8 @@ struct Reference {
 struct ModelPart {
     objects: HashMap<u32, Object>,
     build: Vec<Reference>,
+    /// Millimetres per length unit; `None` for the default of one.
+    unit: Option<f32>,
 }
 
 pub fn load(data: &[u8]) -> Result<Mesh> {
@@ -62,10 +64,11 @@ pub fn load(data: &[u8]) -> Result<Mesh> {
         .collect::<Result<_>>()?;
 
     let root_part = parts.get(&root).context("3MF has no root model part")?;
+    let unit = Affine3A::from_scale(Vec3::splat(root_part.unit.unwrap_or(1.0)));
     let mut out = Builder::default();
     for item in &root_part.build {
         let path = item.path.as_deref().map(normalize).unwrap_or_else(|| root.clone());
-        out.emit(&parts, &path, item.object_id, item.transform, 0)?;
+        out.emit(&parts, &path, item.object_id, unit * item.transform, 0)?;
     }
     Ok(Mesh {
         positions: out.positions,
@@ -170,6 +173,16 @@ fn parse_part(xml: &[u8]) -> Result<ModelPart> {
                     if let Some((_, obj)) = &mut current {
                         obj.triangles.push(parse_triangle(&e)?);
                     }
+                }
+                b"model" => {
+                    part.unit = attr(&e, b"unit")?.map(|unit| match unit.as_slice() {
+                        b"micron" => 0.001,
+                        b"centimeter" => 10.0,
+                        b"inch" => 25.4,
+                        b"foot" => 304.8,
+                        b"meter" => 1000.0,
+                        _ => 1.0,
+                    });
                 }
                 b"object" => {
                     let id = attr(&e, b"id")?.context("object without id")?;
