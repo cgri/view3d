@@ -3,6 +3,8 @@
 A lightweight, fast-loading 3D viewer for **STL**, **3MF**, **STEP** and **OBJ** files, written in Rust.
 Models can also be rotated, laid on a face, scaled and saved.
 
+Made with Claude Opus 5.5.
+
 ## Usage
 
 ```
